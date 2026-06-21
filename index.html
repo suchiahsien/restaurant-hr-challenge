@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>餐飲HR大挑戰：福利自助餐</title>
+    
+    <!-- 1. Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- 2. Import Map -->
+    <script type="importmap">
+    {
+        "imports": {
+            "react": "https://esm.sh/react@18.2.0",
+            "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+            "react/jsx-runtime": "https://esm.sh/react@18.2.0/jsx-runtime"
+        }
+    }
+    </script>
+
+    <!-- 3. Babel 編譯器 -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- 4. PDF 產生器：將 AI 總監評量報告書排版並下載為 PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+    <style>
+        .pdf-avoid-break {
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans text-gray-800 selection:bg-indigo-500 selection:text-white">
+
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect } from 'react';
+        import { createRoot } from 'react-dom/client';
+
+        // --- Google Sheet GAS 接收網址 ---
+        const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxLzYDQjSPojgN_CTdKn0gQZhnN6VEJSMdTr0prpD119i2zh-UsJ4IcUffyDNIBzbwkQg/exec';
+
+        // --- 7大場景與動態職務庫 ---
+        const SCENARIOS = [
+          { 
+            id: 's1', name: '鼎泰豐式：頂級精緻麵點連鎖', desc: '極度講究服務細節與出餐標準化，客單價高，品牌享譽國際。', focus: '高規格勞動條件與極致服務品質',
+            roles: [
+              { id: 's1_r1', name: '外場國際組服務員', icon: '💁‍♀️', category: 'front', desc: '精通英日韓語，講究極致優雅的餐桌禮儀與走姿。', valueHint: '顧客極致滿意度、國際品牌形象' },
+              { id: 's1_r2', name: '前菜與小籠包麵點師', icon: '👨‍🍳', category: 'core_tech', desc: '麵皮5克、內餡16克、黃金18摺，追求100%標準化。', valueHint: '產品絕對穩定度、出餐吞吐效率' },
+              { id: 's1_r3', name: '餐具高溫洗滌拋光員', icon: '🧽', category: 'back_basic', desc: '負責高溫消毒，並將每支湯匙與玻璃杯擦拭至零水痕。', valueHint: '頂級衛生防線、細節品質把控' }
+            ]
+          },
+          { 
+            id: 's2', name: '王品式：多品牌連鎖集團', desc: '強調「顧客感動」與標準化升遷階梯，展店迅速，人力需求龐大。', focus: '完善的福利制度與內部創業激勵',
+            roles: [
+              { id: 's2_r1', name: '桌邊感動行銷服務生', icon: '💁‍♂️', category: 'front', desc: '隨時觀察客人慶生、紀念日需求，主動送驚喜寫卡片。', valueHint: '創造超預期感動、顧客高回頭率' },
+              { id: 's2_r2', name: '門店儲備幹部(組長)', icon: '💼', category: 'core_tech', desc: '協助店長處理排班、物料盤點與帶領計時工讀生。', valueHint: '基層現場領導力、運營流程合規' },
+              { id: 's2_r3', name: '多菜式洗碗後勤清潔工', icon: '🍽️', category: 'back_basic', desc: '西式套餐盤碟繁多，尖峰時段需快速消耗堆積如山的餐具。', valueHint: '內場運作節奏基石、餐具周轉率' }
+            ]
+          },
+          { 
+            id: 's3', name: '海底撈式：極致肉麻服務火鍋', desc: '以超乎想像的附加服務（變臉、美甲）著稱，高度授權第一線員工。', focus: '高度浮動獎金與師徒制綁定',
+            roles: [
+              { id: 's3_r1', name: '撈麵與變臉才藝表演師', icon: '🎭', category: 'core_tech', desc: '隨身帶音響於桌邊拉麵跳舞，高度帶動門店歡樂氣氛。', valueHint: '門店核心記憶點、社群網路傳播力' },
+              { id: 's3_r2', name: 'VIP包廂與美甲專員', icon: '💅', category: 'front', desc: '情緒勞動極高，提供客人等候時的免費美甲與擦鞋服務。', valueHint: '消弭客訴與不耐、極致貼心體驗' },
+              { id: 's3_r3', name: '傳菜與重物鍋底搬運工', icon: '🍲', category: 'back_basic', desc: '全天候推車傳送沉重紅油鍋底與菜盤，體力消耗極大。', valueHint: '上菜流暢度、廚房端安全衛生' }
+            ]
+          },
+          { 
+            id: 's4', name: '欣葉式：經典傳統台菜老店', desc: '客群年齡層廣、講究傳統口味與主廚功夫，員工年資普遍較長。', focus: '資深員工留任與世代技術傳承',
+            roles: [
+              { id: 's4_r1', name: '二十年火候爐台大廚', icon: '🔥', category: 'core_tech', desc: '憑經驗掌握煎肝、爆炒火候，是老客人認同的靈魂味覺。', valueHint: '老店菜色命脈、無可取代的技藝' },
+              { id: 's4_r2', name: '熟客關係外場主任/大姊', icon: '👵', category: 'front', desc: '能叫出幾百位政商老客人的稱謂與口味偏好，充滿人情味。', valueHint: '穩固高客單價熟客圈、家族式溫暖' },
+              { id: 's4_r3', name: '砧板生鮮漁獲備料學徒', icon: '🐟', category: 'back_basic', desc: '清晨處理大量活魚、全雞與挑菜，工時長且環境濕滑。', valueHint: '傳統技藝傳承基石、前置備料量能' }
+            ]
+          },
+          { 
+            id: 's5', name: '麥當勞式：大型國際速食巨頭', desc: '高度自動化、排班極度彈性，大量晉用學生打工族與中高齡兼職。', focus: '排班彈性、極致標準化與基本工資合規',
+            roles: [
+              { id: 's5_r1', name: '得來速/櫃檯秒數快手', icon: '⏱️', category: 'front', desc: '在頭戴式耳機催促下，於規定秒數內完成點餐、找錢與遞餐。', valueHint: '極高結帳吞吐量、標準化抗壓性' },
+              { id: 's5_r2', name: '產線炸爐與烤檯操作員', icon: '🍟', category: 'core_tech', desc: '聽從機器蜂鳴器按鈕下籃、撒鹽，動作具備極高肌肉記憶。', valueHint: '食品安全絕對合規、黃金標準產能' },
+              { id: 's5_r3', name: '深夜打烊門店清潔工', icon: '🧹', category: 'back_basic', desc: '大夜時段獨自完成整店濾油、煎檯刮炭與沉重進貨搬運。', valueHint: '填補冷門時段缺口、門店設備延壽' }
+            ]
+          },
+          { 
+            id: 's6', name: '星巴克式：第三空間精品咖啡', desc: '賣的不只是咖啡而是「體驗與文化」，重視夥伴氣質與品牌認同。', focus: '品牌認同感、教育訓練與精神福利',
+            roles: [
+              { id: 's6_r1', name: '黑裙圍裙咖啡大師(Master)', icon: '☕', category: 'core_tech', desc: '通過嚴格筆試與杯測，能主持咖啡講座與傳遞豆種故事。', valueHint: '品牌文化佈道者、高價豆子推銷' },
+              { id: 's6_r2', name: '吧檯客製化調飲夥伴', icon: '🥤', category: 'front', desc: '面對「半糖、去冰、換燕麥奶」的長串咒語仍能微笑寫杯。', valueHint: '第三空間氛圍營造、高度親和力' },
+              { id: 's6_r3', name: '客席區環境與理貨員', icon: '📦', category: 'back_basic', desc: '負責全店馬克杯回收清洗、糕點解凍進貨與外送紙袋打包。', valueHint: '門店環境整潔感、外送單周轉速度' }
+            ]
+          },
+          { 
+            id: 's7', name: '乾杯式：熱情奔放日式燒肉', desc: '主打親切熱絡的互動（如親親五花肉）、氣氛超High，體力消耗大。', focus: '高能量情緒勞動與即時性獎勵',
+            roles: [
+              { id: 's7_r1', name: '親親五花肉活動主持外場', icon: '🍻', category: 'front', desc: '拿麥克風帶動全店倒數乾杯，極度消耗內向者的社交能量。', valueHint: '無可取代的超High用餐體驗' },
+              { id: 's7_r2', name: '桌邊高級和牛代烤專員', icon: '🥩', category: 'core_tech', desc: '精準掌握牛舌、橫膈膜的熟度，邊烤邊跟客人聊成哥們。', valueHint: '高價食材零損耗、爭取網路5星好評' },
+              { id: 's7_r3', name: '高溫炭火管控與洗網工', icon: '🪨', category: 'back_basic', desc: '整晚在悶熱後台燒紅炭火、搬運沉重炭盆與刷洗焦黑烤網。', valueHint: '極度危險且辛苦的後勤保障' }
+            ]
+          }
+        ];
+
+        const MENU = {
+          fixed: [
+            { id: 'f1', name: '法定基本底薪', pts: 40, icon: '🍔', desc: '符合勞基法最低要求' },
+            { id: 'f2', name: '高於市場行情底薪', pts: 60, icon: '🍔', desc: '非常有競爭力的死薪水' }
+          ],
+          variable: [
+            { id: 'v1', name: '全勤獎金', pts: 10, icon: '🍟', desc: '不遲到早退就有錢' },
+            { id: 'v2', name: '業績分紅獎金', pts: 20, icon: '🍟', desc: '餐廳賺越多，領越多' },
+            { id: 'v3', name: '年終獎金', pts: 15, icon: '🍟', desc: '視年度考核發放' },
+            { id: 'v4', name: '空班/兩頭班津貼', pts: 10, icon: '🍟', desc: '補貼下午休息時間' }
+          ],
+          benefits: [
+            { id: 'b1', name: '免費員工餐', pts: 15, icon: '🍰', desc: '每天包兩餐 (外籍生超有感)' },
+            { id: 'b2', name: '員工宿舍/租屋補貼', pts: 20, icon: '🍰', desc: '產學專班學生的痛點' },
+            { id: 'b3', name: '三節禮金', pts: 5, icon: '🍰', desc: '春節、端午、中秋紅包' },
+            { id: 'b4', name: '員工旅遊補助', pts: 15, icon: '🍰', desc: '國內外旅遊補助' },
+            { id: 'b5', name: '颱風天雙倍薪+車資', pts: 10, icon: '🍰', desc: '颱風天出勤補貼' },
+            { id: 'b6', name: '免費年度健康檢查', pts: 5, icon: '🍰', desc: '照顧員工健康' }
+          ]
+        };
+
+        const getJobValueAdvice = (role, studentText) => {
+          if (!studentText) return "尚未填寫說明。";
+          return `【HR價值核對】你們定義的價值是「${studentText}」。這與該職務在商業戰場上的核心任務（${role.valueHint}）契合度極高！能清楚抓出崗位對獲利的貢獻，是HR發錢的第一步。`;
+        };
+
+        const getStructureAdvice = (role, structType, studentReason) => {
+          const cat = role.category;
+          if (cat === 'back_basic') { 
+            if (structType === '注重穩定') return `✅ 【HR總監高度贊同】決策精準！「${role.name}」屬於高體力、重複性高的運營基石。這類求職者極度缺乏安全感，給予高於行情的穩定底薪，是教科書級別的正確留才策略！解釋：「${studentReason}」十分合理。`;
+            if (structType === '注重激勵') return `⚠️ 【HR總監實務提醒】很有企圖心的設計！但實務上，基層勞務工更渴望「看得到、確定領得到」的本薪。若變動獎金比例過高，他們會因為害怕拿不到而直接流失。你們的理由「${studentReason}」立意良善，但需注意現場落地情況。`;
+            return `💡 【HR總監點評】採取平衡策略十分穩妥，既給予基本底薪保障，又保留小額獎金驅使他們維持工作標準。理由：「${studentReason}」兼顧了勞資雙方。`;
+          }
+          if (cat === 'core_tech') { 
+            if (structType === '注重激勵') return `🔥 【HR總監高度贊同】完全內行！「${role.name}」是掌握門店品質與產能的核心靈魂，將薪酬與業績利潤高度掛勾，最能激發他的「合夥人思維」。你們的解釋：「${studentReason}」具備高階經理人格局！`;
+            if (structType === '注重穩定') return `💡 【HR總監點評】開出極具競爭力的死薪水，能帶給技術人才極大的尊榮感。不過實務上建議仍需綁定「食材損耗/產能達標」等KPI，以免失去精進技藝的動力。理由：「${studentReason}」展現了誠意。`;
+            return `✅ 【HR總監高度贊同】黃金比例！對核心產能職來說，中上底薪讓他無後顧之憂，豐厚獎金驅使他追求卓越，你們的解釋：「${studentReason}」拿捏得恰到好處！`;
+          }
+          if (structType === '注重激勵') return `💡 【HR總監點評】把服務人員當成「第一線銷售員」來激勵，能有效推高客單價！但須建立防範機制，避免外場為了搶大桌客人產生內部惡性競爭。理由：「${studentReason}」很有商業敏銳度。`;
+          if (structType === '注重穩定') return `✅ 【HR總監高度贊同】餐飲外場流動率極高，開出高於同業的穩定本薪，是目前對抗「大缺工潮」最直接有效的武器。理由：「${studentReason}」非常務實。`;
+          return `🌟 【HR總監高度贊同】完美的動靜配比！外場既需要常態性的親切微笑（靠底薪支撐），也需要隨機應變的推銷熱情（靠獎金點燃）。解釋：「${studentReason}」面面俱到。`;
+        };
+
+        const getVariableAdvice = (itemId, studentReason) => {
+          switch(itemId) {
+            case 'v1': return `【全勤點評】投資10點換取門店「準時開班」，在高度依賴人力協作的餐飲業投資報酬率極高。`;
+            case 'v2': return `【分紅點評】利益共享是極佳的驅動引擎！但實務上HR須確保「營收分紅公式絕對透明」，員工才會相信這筆錢。`;
+            case 'v3': return `【年終點評】傳統且安穩的留才期約，建議配合明確的考評表發放。`;
+            case 'v4': return `【空班津貼點評】❤️ **極度體貼的設計！** 兩頭班（下午空班休息幾小時再回來）是餐飲新人陣亡率第一名的殺手，這筆錢完全花在刀口上！`;
+            default: return `【點評】理由說明：「${studentReason}」具備實務說服力。`;
+          }
+        };
+
+        const getBenefitAdvice = (itemId, studentReason) => {
+          switch(itemId) {
+            case 'b1': return `🌟 【免費員工餐】👉 **外籍生與住宿生的神卡！** 對隻身在台的外籍生而言，省下每月數千元餐費的吸引力，遠勝過發幾百元津貼。精準踩中痛點！`;
+            case 'b2': return `🔥 【宿舍/租屋補貼】👉 **產學專班的留才核武器！** 解決外籍生在台租屋受阻、通勤不便的終極痛點。這20點砸下去，該崗位的專班生留任率至少飆升三成！`;
+            case 'b3': return `【三節禮金點評】兼顧本土習俗的小確幸，對初來台灣的外籍生也是很好的文化體驗。`;
+            case 'b4': return `【員工旅遊點評】增進凝聚力的好方法，但在排班密集的餐飲業，HR需頭痛「門店分批出遊時的人力調度」。`;
+            case 'b5': return `【颱風天補貼點評】👉 **極佳的雇主品牌展現！** 在風雨交加的日子給予足夠的安全感，能瞬間買到員工極高的忠誠度。`;
+            case 'b6': return `【健檢點評】溫暖的醫療防線，讓員工感受到公司把他當成「重要資產」而非消耗品。`;
+            default: return `【點評】切入點極佳，理由說明十分合理。`;
+          }
+        };
+
+        function App() {
+          const [step, setStep] = useState(0);
+          const [studentName, setStudentName] = useState('');
+          const [selectedScenario, setSelectedScenario] = useState(null);
+          const [selectedRoles, setSelectedRoles] = useState([]);
+          const [currentRoleIndex, setCurrentRoleIndex] = useState(0);
+          const [confirmPrompt, setConfirmPrompt] = useState(false);
+          const [isSubmitting, setIsSubmitting] = useState(false);
+          const [showEndChallengeDialog, setShowEndChallengeDialog] = useState(false);
+          const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+          const [errorMsg, setErrorMsg] = useState('');
+
+          const [selectedItems, setSelectedItems] = useState({});
+          const [reportData, setReportData] = useState({});
+
+          const handleSelectScenario = (idx) => {
+            setSelectedScenario(idx);
+            setSelectedRoles([]); setSelectedItems({}); setReportData({});
+          };
+
+          const toggleRoleSelection = (role) => {
+            const isExists = selectedRoles.some(r => r.id === role.id);
+            if (isExists) {
+              setSelectedRoles(selectedRoles.filter(r => r.id !== role.id));
+              const nextItems = { ...selectedItems }; delete nextItems[role.id]; setSelectedItems(nextItems);
+              const nextReport = { ...reportData }; delete nextReport[role.id]; setReportData(nextReport);
+            } else {
+              if (selectedRoles.length >= 2) return setErrorMsg('最多只能選擇 2 個職務進行對照！');
+              setSelectedRoles([...selectedRoles, role]);
+              setSelectedItems(prev => ({ ...prev, [role.id]: { fixed: null, variable: [], benefits: [] } }));
+              setReportData(prev => ({ ...prev, [role.id]: { value: '', structureReason: '', variableReasons: {}, benefitReasons: {} } }));
+            }
+          };
+
+          const currentRole = selectedRoles[currentRoleIndex];
+          const currentRoleSpent = (currentRole && selectedItems[currentRole.id]) ? (
+            (selectedItems[currentRole.id].fixed?.pts || 0) +
+            selectedItems[currentRole.id].variable.reduce((s, i) => s + i.pts, 0) +
+            selectedItems[currentRole.id].benefits.reduce((s, i) => s + i.pts, 0)
+          ) : 0;
+          const remainingBudget = 100 - currentRoleSpent;
+
+          const calculateRoleSpent = (roleId) => {
+            const items = selectedItems[roleId]; if (!items) return 0;
+            return (items.fixed?.pts || 0) + items.variable.reduce((s, i) => s + i.pts, 0) + items.benefits.reduce((s, i) => s + i.pts, 0);
+          };
+
+          const getSalaryStructureType = (roleId) => {
+            const fixedPts = selectedItems[roleId]?.fixed?.pts || 0;
+            const varPts = selectedItems[roleId]?.variable?.reduce((s, i) => s + i.pts, 0) || 0;
+            if (fixedPts > varPts) return "注重穩定";
+            if (fixedPts < varPts) return "注重激勵";
+            return "平衡發展";
+          };
+
+          useEffect(() => {
+            if (errorMsg) { const timer = setTimeout(() => setErrorMsg(''), 3500); return () => clearTimeout(timer); }
+          }, [errorMsg]);
+
+          const handleStart = () => { if (!studentName.trim()) return setErrorMsg('請先輸入您的姓名或組別名稱！'); setStep(1); };
+          const confirmStep1 = () => {
+            if (selectedScenario === null) return setErrorMsg('請先選擇一個台灣餐飲運營場景！');
+            if (selectedRoles.length !== 2) return setErrorMsg('請在該場景中挑選「剛好 2 個」職務！');
+            setStep(2);
+          };
+
+          const toggleMenuItem = (category, item) => {
+            if (!currentRole) return; const roleId = currentRole.id; const currentObj = selectedItems[roleId];
+            let tempSpent = currentRoleSpent; const newObj = { ...currentObj };
+            if (category === 'fixed') {
+              if (newObj.fixed?.id === item.id) { newObj.fixed = null; } else {
+                if (newObj.fixed) tempSpent -= newObj.fixed.pts;
+                if (tempSpent + item.pts > 100) return setErrorMsg(`「${currentRole.name}」預算不足！請先移除其他項目。`);
+                newObj.fixed = item;
+              }
+            } else {
+              const list = newObj[category]; const isSelected = list.some(i => i.id === item.id);
+              if (isSelected) { newObj[category] = list.filter(i => i.id !== item.id); } else {
+                if (tempSpent + item.pts > 100) return setErrorMsg(`「${currentRole.name}」預算不足！請先移除其他項目。`);
+                newObj[category] = [...list, item];
+              }
+            }
+            setSelectedItems({ ...selectedItems, [roleId]: newObj });
+          };
+
+          const handleFinishCurrentRoleMenu = () => {
+            if (!selectedItems[currentRole.id].fixed) return setErrorMsg(`請至少為「${currentRole.name}」選擇一項主餐 (固定薪資)！`);
+            setConfirmPrompt(true);
+          };
+
+          const handleConfirmMenuDecision = (needEdit) => {
+            setConfirmPrompt(false); if (needEdit) return;
+            if (currentRoleIndex === 0) { setCurrentRoleIndex(1); window.scrollTo({ top: 0, behavior: 'smooth' }); } else { setStep(3); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+          };
+
+          const handleSubmitReport = async () => {
+            const r1 = selectedRoles[0]; const r2 = selectedRoles[1];
+            for (let r of [r1, r2]) {
+              const data = reportData[r.id]; const items = selectedItems[r.id];
+              if (!data.value.trim()) { setErrorMsg(`請填寫「${r.name}」的工作價值說明！`); return window.scrollTo({ top: 0, behavior: 'smooth' }); }
+              if (!data.structureReason.trim()) { setErrorMsg(`請填寫「${r.name}」的薪資結構決策說明！`); return window.scrollTo({ top: 0, behavior: 'smooth' }); }
+              for (let varItem of items.variable) {
+                if (!data.variableReasons[varItem.id]?.trim()) { setErrorMsg(`請說明「${r.name}」選擇【${varItem.name}】的原因！`); return window.scrollTo({ top: 0, behavior: 'smooth' }); }
+              }
+              for (let benItem of items.benefits) {
+                if (!data.benefitReasons[benItem.id]?.trim()) { setErrorMsg(`請說明「${r.name}」選擇【${benItem.name}】的原因！`); return window.scrollTo({ top: 0, behavior: 'smooth' }); }
+              }
+            }
+            setIsSubmitting(true);
+            
+            // 🌟 核心修正：將前端送出的「變數名稱」改回您原始 GAS 設定的名稱
+            const payload = {
+              timestamp: new Date().toISOString(), 
+              teamName: studentName,                 // 對應 GAS 的 teamName (學生/小組名稱)
+              scenario: SCENARIOS[selectedScenario].name, // 對應 GAS 的 scenario (選擇場景)
+              
+              // 職位 1 的資料
+              role1_name: r1.name, 
+              role1_value: reportData[r1.id].value,  // 對應 GAS 的 role1_value (工作價值)
+              role1_ratio: getSalaryStructureType(r1.id), // 對應 GAS 的 role1_ratio (薪資結構)
+              role1_ratio_reason: reportData[r1.id].structureReason, // 對應 GAS 的 role1_ratio_reason (結構理由)
+              role1_fixed: selectedItems[r1.id].fixed?.name || '', 
+              role1_variable: selectedItems[r1.id].variable.map(i => `${i.name} (${reportData[r1.id].variableReasons[i.id] || ''})`).join('\n'), // 對應 GAS 的 role1_variable
+              role1_benefits: selectedItems[r1.id].benefits.map(i => `${i.name} (${reportData[r1.id].benefitReasons[i.id] || ''})`).join('\n'), // 對應 GAS 的 role1_benefits
+
+              // 職位 2 的資料
+              role2_name: r2.name, 
+              role2_value: reportData[r2.id].value,  // 對應 GAS 的 role2_value
+              role2_ratio: getSalaryStructureType(r2.id), // 對應 GAS 的 role2_ratio
+              role2_ratio_reason: reportData[r2.id].structureReason, // 對應 GAS 的 role2_ratio_reason
+              role2_fixed: selectedItems[r2.id].fixed?.name || '', 
+              role2_variable: selectedItems[r2.id].variable.map(i => `${i.name} (${reportData[r2.id].variableReasons[i.id] || ''})`).join('\n'), // 對應 GAS 的 role2_variable
+              role2_benefits: selectedItems[r2.id].benefits.map(i => `${i.name} (${reportData[r2.id].benefitReasons[i.id] || ''})`).join('\n') // 對應 GAS 的 role2_benefits
+            };
+
+            try {
+              await fetch(SCRIPT_URL, { 
+                method: 'POST', 
+                mode: 'no-cors', 
+                headers: { 'Content-Type': 'application/json' }, 
+                body: JSON.stringify(payload) 
+              });
+            } catch (err) { console.log(err); } finally {
+              setIsSubmitting(false); setStep(4); window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+          };
+
+          // 結束挑戰後回到初始畫面：完整清除本局的場景、預算與填答資料。
+          const resetChallenge = () => {
+            setShowEndChallengeDialog(false);
+            setConfirmPrompt(false);
+            setIsSubmitting(false);
+            setIsGeneratingPdf(false);
+            setStep(0);
+            setStudentName('');
+            setSelectedScenario(null);
+            setSelectedRoles([]);
+            setCurrentRoleIndex(0);
+            setSelectedItems({});
+            setReportData({});
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          };
+
+          // 將目前畫面上的完整「AI 總監評量報告書」排版成多頁 A4 PDF 並下載。
+          const handleDownloadReportPdf = async () => {
+            const reportElement = document.getElementById('ai-director-report');
+            if (!reportElement) {
+              setErrorMsg('找不到 AI 總監評量報告書，無法產生 PDF。');
+              return;
+            }
+
+            if (typeof window.html2pdf !== 'function') {
+              setErrorMsg('PDF 元件載入失敗，請確認網路連線後再試一次。');
+              return;
+            }
+
+            setIsGeneratingPdf(true);
+            try {
+              // 讓截圖元件以完整且穩定的版面讀取報告內容。
+              window.scrollTo({ top: 0, behavior: 'auto' });
+              await new Promise(resolve => setTimeout(resolve, 180));
+
+              const safeTeamName = (studentName.trim() || '未命名團隊').replace(/[\\/:*?"<>|]/g, '_');
+              const dateLabel = new Date().toISOString().slice(0, 10);
+              const options = {
+                margin: [8, 8, 8, 8],
+                filename: `AI總監評量報告書_${safeTeamName}_${dateLabel}.pdf`,
+                image: { type: 'jpeg', quality: 0.98 },
+                html2canvas: {
+                  scale: 2,
+                  useCORS: true,
+                  backgroundColor: '#f3f4f6'
+                },
+                jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+                pagebreak: { mode: ['css', 'legacy'], avoid: ['.pdf-avoid-break'] }
+              };
+
+              await window.html2pdf().set(options).from(reportElement).save();
+              setShowEndChallengeDialog(false);
+            } catch (err) {
+              console.error('PDF 產生失敗：', err);
+              setErrorMsg('PDF 產生失敗，請確認網路連線後再試一次。');
+            } finally {
+              setIsGeneratingPdf(false);
+            }
+          };
+
+          const Header = () => (
+            <header className="bg-indigo-700 text-white p-4 rounded-xl shadow-lg mb-6 flex flex-col sm:flex-row justify-between items-center gap-3">
+              <div className="flex items-center gap-3">
+                <span className="text-3xl">💼</span>
+                <div>
+                  <h1 className="text-xl font-bold">餐飲HR大挑戰：福利自助餐</h1>
+                  {studentName && <p className="text-xs text-indigo-200">HR經理：{studentName} {selectedScenario !== null ? `| 場景：${SCENARIOS[selectedScenario].name}` : ''}</p>}
+                </div>
+              </div>
+              {step === 2 && currentRole && (
+                <div className="bg-white text-indigo-900 px-4 py-2 rounded-full font-bold flex items-center gap-2 shadow-sm border-2 border-indigo-200">
+                  💰 「{currentRole.name}」剩餘預算: <span className={remainingBudget < 15 ? 'text-red-600 text-xl' : 'text-indigo-600 text-xl'}>{remainingBudget}</span> 點
+                </div>
+              )}
+            </header>
+          );
+
+          return (
+            <div className="max-w-6xl mx-auto p-4 md:p-8 relative">
+              {errorMsg && <div className="fixed top-6 left-1/2 transform -translate-x-1/2 z-[100] bg-red-600 text-white px-6 py-3 rounded-full shadow-2xl font-bold animate-bounce text-sm">⚠️ {errorMsg}</div>}
+              {step > 0 && step < 4 && <Header />}
+
+              {step === 0 && (
+                <div className="bg-white rounded-2xl shadow-xl p-8 max-w-xl mx-auto mt-10 text-center space-y-6">
+                  <h2 className="text-3xl font-bold text-gray-800">歡迎來到 HR 戰略模擬中心</h2>
+                  <p className="text-gray-600 leading-relaxed">挑選<strong>營業場景</strong>與<strong>2個專屬職位</strong>，<br/>在各 100 點預算內配出最能吸引外籍生的菜單！</p>
+                  <div className="text-left bg-indigo-50 p-4 rounded-xl border border-indigo-100">
+                    <label className="block text-sm font-bold text-indigo-900 mb-2">請輸入您的姓名 / 組別名稱：</label>
+                    <input type="text" placeholder="例如：第四組 (王小明、Nguyen Van A)" value={studentName} onChange={e => setStudentName(e.target.value)} className="w-full px-4 py-3 rounded-lg border-2 border-indigo-300 focus:outline-none focus:border-indigo-600 font-bold" />
+                  </div>
+                  <button onClick={handleStart} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-xl py-4 rounded-xl font-bold shadow-lg transition-all">登記經理證件，開始挑戰！ 🚀</button>
+                </div>
+              )}
+
+              {step === 1 && (
+                <div className="space-y-8">
+                  <div className="bg-white rounded-2xl shadow-lg p-6 border-t-4 border-indigo-600">
+                    <h2 className="text-2xl font-bold text-gray-800 mb-2">📍 第一步：選擇台灣餐飲運營場景</h2>
+                    <p className="text-gray-500 text-sm mb-6">不同的商業模式決定了老闆花錢的重點。請擇一：</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {SCENARIOS.map((s, idx) => (
+                        <div key={s.id} onClick={() => handleSelectScenario(idx)} className={`cursor-pointer p-4 rounded-xl border-2 transition-all flex flex-col justify-between ${selectedScenario === idx ? 'border-indigo-600 bg-indigo-50/60 shadow-md ring-2 ring-indigo-400' : 'border-gray-200 hover:border-indigo-200 bg-white'}`}>
+                          <span className="font-bold text-lg text-indigo-950">{s.name}</span>
+                          <p className="text-gray-600 text-xs my-2">{s.desc}</p>
+                          <div className="bg-gray-50 p-2 rounded border border-gray-100 text-xs text-gray-700 font-medium">🎯 HR挑戰：{s.focus}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-2xl shadow-lg p-6 border-t-4 border-emerald-500">
+                    <div className="flex justify-between items-center mb-4">
+                      <h2 className="text-2xl font-bold text-gray-800">👥 第二步：挑選該場景的 2 個目標職務</h2>
+                      <span className="px-3 py-1 rounded-full text-sm font-bold bg-emerald-100 text-emerald-800">已選: {selectedRoles.length} / 2</span>
+                    </div>
+                    {selectedScenario === null ? (
+                      <p className="text-center py-12 text-gray-400 italic bg-gray-50 rounded-xl border-2 border-dashed">👉 請先於上方選擇一個「運營場景」以解鎖職缺。</p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        {SCENARIOS[selectedScenario].roles.map(r => {
+                          const isSel = selectedRoles.some(sel => sel.id === r.id);
+                          return (
+                            <div key={r.id} onClick={() => toggleRoleSelection(r)} className={`cursor-pointer p-5 rounded-xl border-2 transition-all flex flex-col justify-between ${isSel ? 'border-emerald-500 bg-emerald-50/60 shadow ring-2 ring-emerald-300' : 'border-gray-200 bg-white'}`}>
+                              <div><div className="text-4xl mb-2">{r.icon}</div><h3 className="text-xl font-bold mb-1">{r.name}</h3><p className="text-gray-600 text-xs mb-4">{r.desc}</p></div>
+                              <div className="bg-white p-2 rounded border text-xs font-medium text-emerald-900">💡 價值：{r.valueHint}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-center"><button onClick={confirmStep1} className="bg-indigo-600 hover:bg-indigo-700 text-white text-xl px-12 py-4 rounded-full font-bold shadow-xl">鎖定場景與職務，進入採購 🍽️</button></div>
+                </div>
+              )}
+
+              {step === 2 && currentRole && (
+                <div className="space-y-6">
+                  <div className="bg-white rounded-xl shadow p-2 flex gap-2 border-b-4 border-indigo-200">
+                    {selectedRoles.map((r, idx) => (
+                      <button key={r.id} onClick={() => { if(!confirmPrompt) setCurrentRoleIndex(idx); }} className={`flex-1 py-3 px-4 rounded-lg font-bold text-sm sm:text-base transition-all ${currentRoleIndex === idx ? 'bg-indigo-600 text-white shadow' : 'bg-gray-100 text-gray-600'}`}>
+                        {r.icon} {r.name} ({calculateRoleSpent(r.id)}點)
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-col lg:flex-row gap-6">
+                    <div className="w-full lg:w-2/3 space-y-6">
+                      <div className="bg-white rounded-xl shadow p-5 border-t-4 border-orange-400">
+                        <h3 className="font-bold mb-3">🍔 主餐 (固定薪資) <span className="text-xs text-red-600">*必選1項</span></h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {MENU.fixed.map(item => (
+                            <div key={item.id} onClick={() => toggleMenuItem('fixed', item)} className={`cursor-pointer p-4 rounded-lg border-2 ${selectedItems[currentRole.id].fixed?.id === item.id ? 'border-orange-500 bg-orange-50' : 'border-gray-200'}`}>
+                              <div className="flex justify-between font-bold"><span>{item.name}</span><span>{item.pts}點</span></div>
+                              <p className="text-xs text-gray-600 mt-1">{item.desc}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="bg-white rounded-xl shadow p-5 border-t-4 border-yellow-400">
+                        <h3 className="font-bold mb-3">🍟 配菜 (變動薪資)</h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {MENU.variable.map(item => (
+                            <div key={item.id} onClick={() => toggleMenuItem('variable', item)} className={`cursor-pointer p-3 rounded-lg border-2 ${selectedItems[currentRole.id].variable.some(i=>i.id===item.id) ? 'border-yellow-500 bg-yellow-50' : 'border-gray-200'}`}>
+                              <div className="flex justify-between font-bold text-sm"><span>{item.name}</span><span>{item.pts}點</span></div>
+                              <p className="text-xs text-gray-600">{item.desc}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="bg-white rounded-xl shadow p-5 border-t-4 border-green-400">
+                        <h3 className="font-bold mb-3">🍰 甜點 (福利 Benefits)</h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {MENU.benefits.map(item => (
+                            <div key={item.id} onClick={() => toggleMenuItem('benefits', item)} className={`cursor-pointer p-3 rounded-lg border-2 ${selectedItems[currentRole.id].benefits.some(i=>i.id===item.id) ? 'border-green-500 bg-green-50' : 'border-gray-200'}`}>
+                              <div className="flex justify-between font-bold text-sm"><span>{item.name}</span><span>{item.pts}點</span></div>
+                              <p className="text-xs text-gray-600">{item.desc}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="w-full lg:w-1/3">
+                      <div className="bg-white rounded-xl shadow-lg p-6 sticky top-6 border-2 border-indigo-100">
+                        <h2 className="text-xl font-bold mb-4 border-b pb-2">我的托盤 🍱 ({currentRole.name})</h2>
+                        <div className="space-y-4 mb-6 min-h-[200px] text-sm">
+                          <div>
+                            <div className="text-xs font-bold text-orange-600 mb-1">主餐</div>
+                            {selectedItems[currentRole.id].fixed ? <div className="flex justify-between bg-orange-50 p-2 rounded"><span>{selectedItems[currentRole.id].fixed.name}</span><span className="font-bold">{selectedItems[currentRole.id].fixed.pts}點</span></div> : <div className="text-gray-400 text-xs">尚未選擇</div>}
+                          </div>
+                          <div>
+                            <div className="text-xs font-bold text-yellow-600 mb-1">配菜</div>
+                            {selectedItems[currentRole.id].variable.map(i => <div key={i.id} className="flex justify-between bg-yellow-50 p-2 rounded mb-1"><span>{i.name}</span><span className="font-bold">{i.pts}點</span></div>)}
+                          </div>
+                          <div>
+                            <div className="text-xs font-bold text-green-600 mb-1">甜點</div>
+                            {selectedItems[currentRole.id].benefits.map(i => <div key={i.id} className="flex justify-between bg-green-50 p-2 rounded mb-1"><span>{i.name}</span><span className="font-bold">{i.pts}點</span></div>)}
+                          </div>
+                        </div>
+
+                        {!confirmPrompt ? (
+                          <button onClick={handleFinishCurrentRoleMenu} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl shadow">{currentRoleIndex === 0 ? '完成此職務，設定下一位 ➔' : '設定完畢，準備報告！ 📝'}</button>
+                        ) : (
+                          <div className="bg-indigo-50 border-2 border-indigo-500 p-4 rounded-xl space-y-3">
+                            <p className="text-xs font-bold text-center">確認「{currentRole.name}」花費 {currentRoleSpent} 點？</p>
+                            <div className="flex gap-2"><button onClick={()=>handleConfirmMenuDecision(true)} className="flex-1 bg-white text-indigo-700 border font-bold py-2 rounded text-xs">修改</button><button onClick={()=>handleConfirmMenuDecision(false)} className="flex-1 bg-indigo-600 text-white font-bold py-2 rounded text-xs">確認 ➔</button></div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {step === 3 && (
+                <div className="space-y-8">
+                  <div className="bg-indigo-900 text-white p-6 rounded-2xl shadow text-center"><h2 className="text-2xl font-bold">🎤 發表準備：向總部說明薪酬規劃書</h2></div>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {selectedRoles.map(role => {
+                      const curData = reportData[role.id]; const curItems = selectedItems[role.id]; const structType = getSalaryStructureType(role.id);
+                      return (
+                        <div key={role.id} className="bg-white rounded-2xl shadow p-6 border-t-8 border-indigo-500 space-y-4">
+                          <h3 className="text-xl font-bold border-b pb-2">{role.icon} {role.name} <span className="text-xs font-normal text-indigo-600">({structType})</span></h3>
+                          <div>
+                            <label className="text-xs font-bold text-gray-700 block">1. 該職位貢獻的商業價值 *</label>
+                            <input type="text" placeholder="說明具體貢獻..." value={curData.value} onChange={e=>setReportData({...reportData, [role.id]:{...curData, value: e.target.value}})} className="w-full border-b-2 border-indigo-400 px-2 py-1 text-sm focus:outline-none" />
+                          </div>
+                          <div>
+                            <label className="text-xs font-bold text-gray-700 block">2. 選擇「{structType}」的理由 *</label>
+                            <input type="text" placeholder="向老闆解釋薪資配比..." value={curData.structureReason} onChange={e=>setReportData({...reportData, [role.id]:{...curData, structureReason: e.target.value}})} className="w-full bg-gray-50 border rounded p-2 text-sm focus:outline-none" />
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-xs font-bold text-gray-700 block">3. 變動獎金說明</label>
+                            {curItems.variable.map(i => <div key={i.id} className="flex gap-2 items-center"><span className="text-xs font-bold w-24">{i.name}:</span><input type="text" placeholder="用意..." value={curData.variableReasons[i.id]||''} onChange={e=>setReportData({...reportData, [role.id]:{...curData, variableReasons:{...curData.variableReasons, [i.id]:e.target.value}}})} className="flex-1 border rounded px-2 py-0.5 text-xs" /></div>)}
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-xs font-bold text-gray-700 block">4. 福利留才說明</label>
+                            {curItems.benefits.map(i => <div key={i.id} className="flex gap-2 items-center"><span className="text-xs font-bold w-24">{i.name}:</span><input type="text" placeholder="留才效益..." value={curData.benefitReasons[i.id]||''} onChange={e=>setReportData({...reportData, [role.id]:{...curData, benefitReasons:{...curData.benefitReasons, [i.id]:e.target.value}}})} className="flex-1 border rounded px-2 py-0.5 text-xs" /></div>)}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <div className="text-center"><button disabled={isSubmitting} onClick={handleSubmitReport} className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xl px-14 py-4 rounded-full shadow">{isSubmitting ? '📡 資料傳送中...' : '送出報告，看AI總監講評！ 📈'}</button></div>
+                </div>
+              )}
+
+              {step === 4 && (
+                <div className="space-y-8">
+                  <div id="ai-director-report" className="space-y-8 bg-gray-100 rounded-2xl text-gray-800">
+                    
+                    <div className="pdf-avoid-break bg-gradient-to-r from-indigo-900 to-indigo-800 text-white p-8 rounded-2xl shadow text-center relative overflow-hidden">
+                      <span className="bg-amber-400 text-indigo-950 text-xs font-black px-3 py-1 rounded-full uppercase">AI 總監評量報告書</span>
+                      <h2 className="text-2xl font-extrabold mt-2">💼 餐飲HR大挑戰：福利自助餐</h2>
+                      <p className="text-indigo-200 text-sm mt-1">團隊：{studentName} ｜ 運營場景：{SCENARIOS[selectedScenario].name}</p>
+                    </div>
+
+                    <div className="pdf-avoid-break bg-amber-50 border-2 border-amber-400 rounded-2xl p-6 shadow-sm break-inside-avoid">
+                      <h3 className="font-bold text-amber-950 text-lg mb-2">⚔️ 雙職位戰略交叉比對總評</h3>
+                      <p className="text-gray-700 text-sm leading-relaxed">
+                        {getSalaryStructureType(selectedRoles[0].id) !== getSalaryStructureType(selectedRoles[1].id) ? 
+                          `你們對「${selectedRoles[0].name}」與「${selectedRoles[1].name}」給予截然不同的驅動油門，展現了極佳的「因崗制宜」組織設計思維！` : 
+                          `你們對兩職位採取了一致的薪酬結構，文化整齊。但實務上須注意：用同一種油門管理不同驅動動機的人，是否會讓某方缺乏安全感？`
+                        }
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col md:flex-row gap-6">
+                      {selectedRoles.map(role => {
+                        const data = reportData[role.id]; const items = selectedItems[role.id]; const structType = getSalaryStructureType(role.id);
+                        return (
+                          <div key={role.id} className="pdf-avoid-break bg-white rounded-2xl shadow p-6 border-t-8 border-indigo-600 flex-1 space-y-4 text-sm">
+                            <div className="border-b pb-3 flex justify-between items-center"><span className="font-bold text-lg">{role.icon} {role.name}</span><span className="text-xs bg-indigo-50 font-bold px-2 py-1 rounded">花費 {calculateRoleSpent(role.id)}點</span></div>
+                            <div className="space-y-1.5 break-inside-avoid"><div className="text-xs font-bold text-gray-500">1. 工作價值</div><div className="bg-gray-50 p-2 rounded text-xs">「{data.value}」</div><div className="bg-blue-50 text-blue-950 p-2 rounded text-xs font-medium">{getJobValueAdvice(role, data.value)}</div></div>
+                            <div className="space-y-1.5 break-inside-avoid"><div className="text-xs font-bold text-gray-500">2. 結構策略 ({structType})</div><div className="bg-gray-50 p-2 rounded text-xs">「{data.structureReason}」</div><div className="bg-amber-50 text-amber-950 p-2 rounded text-xs font-medium">{getStructureAdvice(role, structType, data.structureReason)}</div></div>
+                            <div className="space-y-2 break-inside-avoid"><div className="text-xs font-bold text-gray-500">3. 變動獎金 ({items.variable.length}項)</div>{items.variable.map(i=><div key={i.id} className="bg-yellow-50/50 p-2 rounded text-xs font-medium"><span className="font-bold">{i.name}: </span>「{data.variableReasons[i.id]}」<div className="text-yellow-900 mt-1 border-l-2 border-yellow-400 pl-1">{getVariableAdvice(i.id, data.variableReasons[i.id])}</div></div>)}</div>
+                            <div className="space-y-2 break-inside-avoid"><div className="text-xs font-bold text-gray-500">4. 福利留才 ({items.benefits.length}項)</div>{items.benefits.map(i=><div key={i.id} className="bg-emerald-50/50 p-2 rounded text-xs font-medium"><span className="font-bold">{i.name}: </span>「{data.benefitReasons[i.id]}」<div className="text-emerald-900 mt-1 border-l-2 border-emerald-400 pl-1">{getBenefitAdvice(i.id, data.benefitReasons[i.id])}</div></div>)}</div>
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    <div className="pdf-avoid-break bg-white rounded-2xl shadow p-6 border-t-4 border-gray-300 break-inside-avoid">
+                      <h3 className="font-bold text-center mb-4">📚 本堂課核心理論複習</h3>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-gray-600">
+                        <div className="bg-gray-50 p-3 rounded"><span className="font-bold text-indigo-900 block">1. 價值差異</span>基礎勞務與核心技術創造的商業價值不同，薪酬天花板必不同。</div>
+                        <div className="bg-gray-50 p-3 rounded"><span className="font-bold text-orange-900 block">2. 動靜配比</span>基層求本薪穩定；管理技術求獎金激勵，各取所需。</div>
+                        <div className="bg-gray-50 p-3 rounded"><span className="font-bold text-green-900 block">3. 找人與留人</span>薪資決定招募門票；「包吃包住」打中痛點的福利才是留住外籍生的鎖鏈。</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-indigo-950 text-white rounded-2xl shadow-xl p-7 text-center space-y-4">
+                    <h2 className="text-2xl font-extrabold">🎉 簡報發表完畢！講評結果出爐</h2>
+                    <p className="text-sm text-indigo-200">可下載完整《AI 總監評量報告書》，或返回大廳重新開啟一局演練。</p>
+                    <button onClick={() => setShowEndChallengeDialog(true)} className="bg-amber-400 hover:bg-amber-300 text-indigo-950 font-extrabold px-8 py-4 rounded-full shadow-lg transition-all">
+                      🏁 結束挑戰，產生報告書
+                    </button>
+                  </div>
+
+                  {showEndChallengeDialog && (
+                    <div className="fixed inset-0 z-[110] bg-slate-950/70 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="end-challenge-title">
+                      <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl overflow-hidden">
+                        <div className="bg-indigo-900 text-white p-6 text-center">
+                          <h3 id="end-challenge-title" className="text-xl font-extrabold">🏁 結束挑戰：選擇下一步</h3>
+                          <p className="text-sm text-indigo-200 mt-2">PDF 會收錄本次《AI 總監評量報告書》的所有文字、學生作答與講評結果。</p>
+                        </div>
+                        <div className="p-6 space-y-3">
+                          <button
+                            onClick={handleDownloadReportPdf}
+                            disabled={isGeneratingPdf}
+                            className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white font-bold px-5 py-4 rounded-xl shadow transition-all"
+                          >
+                            {isGeneratingPdf ? '📄 正在排版並下載 PDF…' : '📄 結束挑戰，下載報告書 (PDF)'}
+                          </button>
+                          <button
+                            onClick={resetChallenge}
+                            disabled={isGeneratingPdf}
+                            className="w-full bg-white border-2 border-indigo-600 hover:bg-indigo-50 disabled:opacity-50 text-indigo-700 font-bold px-5 py-4 rounded-xl transition-all"
+                          >
+                            ↺ 返回大廳，重新開啟新一局演練
+                          </button>
+                          <button
+                            onClick={() => setShowEndChallengeDialog(false)}
+                            disabled={isGeneratingPdf}
+                            className="w-full text-gray-500 hover:text-gray-800 font-bold py-2 text-sm transition-all"
+                          >
+                            繼續查看講評
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
