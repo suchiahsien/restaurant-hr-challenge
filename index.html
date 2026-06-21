@@ -22,8 +22,9 @@
     <!-- 3. Babel 編譯器 -->
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 
-    <!-- 4. PDF 產生器：將 AI 總監評量報告書排版並下載為 PDF -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <!-- 4. PDF 產生器：逐頁轉檔，避免長報告被頁尾切開 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
     <style>
         .pdf-avoid-break {
@@ -317,6 +318,7 @@
             }
           };
 
+
           // 釋放先前建立的 PDF 暫存網址，避免學生連續產生多份報告時佔用手機記憶體。
           const clearGeneratedPdf = () => {
             if (generatedPdf.url) URL.revokeObjectURL(generatedPdf.url);
@@ -324,8 +326,6 @@
           };
 
           // 以「明確再點一次」的下載方式處理手機瀏覽器限制。
-          // Android / iPhone 常會攔截長時間非同步流程結束後自動觸發的下載；
-          // 學生在 PDF 完成畫面手動按下此按鈕，下載成功率較高。
           const downloadGeneratedPdf = () => {
             if (!generatedPdf.url) {
               setErrorMsg('PDF 尚未完成，請先產生報告書。');
@@ -398,51 +398,450 @@
             window.scrollTo({ top: 0, behavior: 'smooth' });
           };
 
-          // 將目前畫面上的完整「AI 總監評量報告書」先生成 Blob，再由學生明確按下下載。
-          // 這比 html2pdf().save() 的一次性自動下載更適合手機瀏覽器。
-          const handleDownloadReportPdf = async () => {
-            const reportElement = document.getElementById('ai-director-report');
-            if (!reportElement) {
-              setErrorMsg('找不到 AI 總監評量報告書，無法產生 PDF。');
-              return;
+          /*
+           * PDF 匯出採用「內容連續流排」：不再為封面、每個職位、理論複習
+           * 強制另開空白頁。只有下一個完整區塊放不下時，才換到新頁。
+           *
+           * 同時將匯出畫布固定在瀏覽器左上角，避免父層 transform 造成
+           * html2canvas 擷取時出現不正常的左側大留白。
+           */
+          const buildPagedPdfExport = () => {
+            const PAGE_WIDTH = 794;
+            const PAGE_HEIGHT = Math.round(PAGE_WIDTH * 297 / 210); // A4：794 × 1123 px
+            const PAGE_PADDING = { top: 36, right: 42, bottom: 52, left: 42 };
+            const stage = document.createElement('div');
+            const pages = [];
+            let currentPage = null;
+
+            Object.assign(stage.style, {
+              position: 'fixed',
+              top: '0',
+              left: '0',
+              width: `${PAGE_WIDTH}px`,
+              height: `${PAGE_HEIGHT}px`,
+              transform: 'none',
+              zIndex: '100',
+              pointerEvents: 'none',
+              overflow: 'hidden'
+            });
+            document.body.appendChild(stage);
+
+            const escapeText = (value) => String(value ?? '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;')
+              .replace(/'/g, '&#039;');
+
+            const formatText = (value, fallback = '尚未填寫') => {
+              const normalized = String(value ?? '').trim();
+              return escapeText(normalized || fallback).replace(/\n/g, '<br>');
+            };
+
+            const setStyles = (element, styles) => Object.assign(element.style, styles);
+
+            const createPage = () => {
+              const page = document.createElement('section');
+              const body = document.createElement('div');
+
+              setStyles(page, {
+                width: `${PAGE_WIDTH}px`,
+                height: `${PAGE_HEIGHT}px`,
+                boxSizing: 'border-box',
+                padding: `${PAGE_PADDING.top}px ${PAGE_PADDING.right}px ${PAGE_PADDING.bottom}px ${PAGE_PADDING.left}px`,
+                margin: '0',
+                background: '#ffffff',
+                color: '#1f2937',
+                fontFamily: '"Noto Sans TC", "Microsoft JhengHei", Arial, sans-serif',
+                position: 'relative',
+                overflow: 'hidden'
+              });
+              setStyles(body, {
+                height: '100%',
+                minHeight: '0',
+                boxSizing: 'border-box',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+                overflow: 'hidden'
+              });
+
+              page.appendChild(body);
+              stage.appendChild(page);
+              currentPage = { page, body };
+              pages.push(currentPage);
+              return currentPage;
+            };
+
+            const isEmptyPage = () => !currentPage || currentPage.body.children.length === 0;
+
+            const appendIfFits = (element) => {
+              currentPage.body.appendChild(element);
+              if (currentPage.body.scrollHeight <= currentPage.body.clientHeight + 1) return true;
+              currentPage.body.removeChild(element);
+              return false;
+            };
+
+            const newPage = () => createPage();
+
+            const makeCoverHeader = () => {
+              const box = document.createElement('div');
+              setStyles(box, {
+                color: '#ffffff',
+                background: 'linear-gradient(135deg, #312e81 0%, #4338ca 100%)',
+                borderRadius: '18px',
+                padding: '28px 30px',
+                textAlign: 'center',
+                boxShadow: '0 8px 20px rgba(49,46,129,0.18)'
+              });
+              box.innerHTML = `
+                <div style="display:inline-block;background:#fbbf24;color:#312e81;border-radius:999px;padding:5px 14px;font-size:12px;font-weight:800;letter-spacing:.03em;">AI 總監評量報告書</div>
+                <div style="margin-top:12px;font-size:25px;font-weight:800;line-height:1.35;">💼 餐飲HR大挑戰：福利自助餐</div>
+                <div style="margin-top:9px;color:#e0e7ff;font-size:14px;line-height:1.65;">團隊：${formatText(studentName, '未命名團隊')}<br>運營場景：${formatText(SCENARIOS[selectedScenario]?.name, '未選擇')}</div>
+              `;
+              return box;
+            };
+
+            const makeOverallReview = () => {
+              const reviewText = getSalaryStructureType(selectedRoles[0].id) !== getSalaryStructureType(selectedRoles[1].id)
+                ? `你們對「${selectedRoles[0].name}」與「${selectedRoles[1].name}」給予截然不同的驅動油門，展現了極佳的「因崗制宜」組織設計思維！`
+                : `你們對兩職位採取了一致的薪酬結構，文化整齊。但實務上須注意：用同一種油門管理不同驅動動機的人，是否會讓某方缺乏安全感？`;
+              const box = document.createElement('div');
+              setStyles(box, {
+                border: '2px solid #fbbf24',
+                background: '#fffbeb',
+                borderRadius: '15px',
+                padding: '18px 20px'
+              });
+              box.innerHTML = `
+                <div style="font-size:18px;font-weight:800;color:#78350f;margin-bottom:7px;">⚔️ 雙職位戰略交叉比對總評</div>
+                <div style="font-size:14px;line-height:1.7;color:#374151;">${formatText(reviewText)}</div>
+              `;
+              return box;
+            };
+
+            const makeRoleHeader = (role, continued = false) => {
+              const structure = getSalaryStructureType(role.id);
+              const box = document.createElement('div');
+              setStyles(box, {
+                borderTop: '7px solid #4f46e5',
+                background: '#f8fafc',
+                borderRadius: '14px',
+                padding: '15px 18px',
+                boxShadow: '0 3px 10px rgba(15,23,42,0.08)'
+              });
+              box.innerHTML = `
+                <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;">
+                  <div>
+                    <div style="font-size:21px;font-weight:800;line-height:1.35;color:#111827;">${escapeText(role.icon)} ${formatText(role.name)}</div>
+                    <div style="font-size:12px;color:#4f46e5;font-weight:800;margin-top:4px;">${continued ? '職位評量（續）' : '職位評量'}　薪資結構：${formatText(structure)}</div>
+                  </div>
+                  <div style="background:#e0e7ff;color:#312e81;border-radius:999px;padding:6px 10px;font-size:12px;font-weight:800;white-space:nowrap;">花費 ${calculateRoleSpent(role.id)} 點</div>
+                </div>
+              `;
+              return box;
+            };
+
+            const makeSectionTitle = (label, tone = '#4f46e5') => {
+              const box = document.createElement('div');
+              setStyles(box, {
+                color: tone,
+                fontSize: '15px',
+                fontWeight: '800',
+                padding: '2px 0 0 2px'
+              });
+              box.textContent = label;
+              return box;
+            };
+
+            const makeFeedbackBlock = ({ label, studentAnswer, advice, palette = 'blue' }) => {
+              const paletteMap = {
+                blue: { border: '#93c5fd', fill: '#eff6ff', advice: '#dbeafe', text: '#1e3a8a' },
+                amber: { border: '#fcd34d', fill: '#fffbeb', advice: '#fef3c7', text: '#78350f' },
+                yellow: { border: '#fde68a', fill: '#fefce8', advice: '#fef9c3', text: '#713f12' },
+                green: { border: '#86efac', fill: '#f0fdf4', advice: '#dcfce7', text: '#14532d' }
+              };
+              const c = paletteMap[palette] || paletteMap.blue;
+              const box = document.createElement('article');
+              setStyles(box, {
+                border: `1px solid ${c.border}`,
+                borderRadius: '12px',
+                overflow: 'hidden',
+                background: '#ffffff',
+                pageBreakInside: 'avoid',
+                breakInside: 'avoid'
+              });
+              box.innerHTML = `
+                <div style="background:${c.fill};padding:9px 11px;font-size:13px;font-weight:800;color:#374151;">${formatText(label)}</div>
+                <div style="padding:10px 11px 8px;font-size:13px;line-height:1.6;color:#374151;">
+                  <div style="font-weight:800;color:#6b7280;font-size:11px;margin-bottom:3px;">學生作答</div>
+                  <div style="background:#f9fafb;border-radius:8px;padding:7px 8px;">「${formatText(studentAnswer)}」</div>
+                </div>
+                <div style="margin:0 11px 11px;background:${c.advice};border-left:4px solid ${c.border};border-radius:7px;padding:8px 9px;font-size:12px;line-height:1.6;color:${c.text};font-weight:600;">${formatText(advice)}</div>
+              `;
+              return box;
+            };
+
+            const makeInfoBlock = (text) => {
+              const box = document.createElement('div');
+              setStyles(box, {
+                border: '1px dashed #cbd5e1',
+                borderRadius: '10px',
+                background: '#f8fafc',
+                padding: '11px 13px',
+                color: '#64748b',
+                fontSize: '13px',
+                lineHeight: '1.6'
+              });
+              box.textContent = text;
+              return box;
+            };
+
+            const makeGroup = (elements) => {
+              const group = document.createElement('div');
+              setStyles(group, {
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '7px',
+                pageBreakInside: 'avoid',
+                breakInside: 'avoid'
+              });
+              elements.forEach(element => group.appendChild(element));
+              return group;
+            };
+
+            const shrinkToFit = (element) => {
+              element.style.transformOrigin = 'top left';
+              element.style.fontSize = '11px';
+              element.style.lineHeight = '1.42';
+              element.querySelectorAll('*').forEach(node => {
+                const size = parseFloat(window.getComputedStyle(node).fontSize);
+                if (Number.isFinite(size) && size > 10) node.style.fontSize = `${Math.max(10, size - 1)}px`;
+              });
+            };
+
+            const appendWithRoleContext = (element, role, { opening = false } = {}) => {
+              if (appendIfFits(element)) return;
+
+              // 目前頁面尚有內容才換頁；不主動建立空白頁。
+              if (!isEmptyPage()) newPage();
+
+              // opening 本身已含職位標題；續頁才另外補上「職位評量（續）」標題。
+              if (!opening) {
+                const continuation = makeRoleHeader(role, true);
+                if (!appendIfFits(continuation)) {
+                  newPage();
+                  appendIfFits(continuation);
+                }
+              }
+              if (appendIfFits(element)) return;
+
+              // 非預期超長的學生文字：縮小一次後再試，優先保留完整文字。
+              shrinkToFit(element);
+              if (appendIfFits(element)) return;
+
+              // 最後保護：單一區塊獨佔頁面，避免被裁切。正常課堂填答不會走到此分支。
+              currentPage.body.style.overflow = 'visible';
+              currentPage.page.style.overflow = 'visible';
+              currentPage.page.style.height = 'auto';
+              currentPage.body.appendChild(element);
+            };
+
+            const addCategory = (role, title, blocks, emptyText, titleTone) => {
+              if (blocks.length === 0) {
+                appendWithRoleContext(makeGroup([makeSectionTitle(title, titleTone), makeInfoBlock(emptyText)]), role);
+                return;
+              }
+              appendWithRoleContext(makeGroup([makeSectionTitle(title, titleTone), blocks[0]]), role);
+              blocks.slice(1).forEach(block => appendWithRoleContext(block, role));
+            };
+
+            // 第一頁直接開始；只要還放得下，就會接著呈現第一個職位，消除封面大空白。
+            createPage();
+            appendIfFits(makeCoverHeader());
+            appendIfFits(makeOverallReview());
+
+            selectedRoles.forEach((role, roleIndex) => {
+              const data = reportData[role.id];
+              const items = selectedItems[role.id];
+              const structType = getSalaryStructureType(role.id);
+              const valueBlock = makeFeedbackBlock({
+                label: '1. 工作價值',
+                studentAnswer: data.value,
+                advice: getJobValueAdvice(role, data.value),
+                palette: 'blue'
+              });
+
+              // 兩個職位均採「接續排版」；只有頁面真的放不下時才開新頁。
+              const opening = makeGroup([
+                makeRoleHeader(role, false),
+                makeSectionTitle(`職位策略評量（${roleIndex + 1} / ${selectedRoles.length}）`, '#4f46e5'),
+                valueBlock
+              ]);
+              appendWithRoleContext(opening, role, { opening: true });
+
+              appendWithRoleContext(makeGroup([
+                makeSectionTitle(`2. 結構策略（${structType}）`, '#b45309'),
+                makeFeedbackBlock({
+                  label: `選擇「${structType}」的理由`,
+                  studentAnswer: data.structureReason,
+                  advice: getStructureAdvice(role, structType, data.structureReason),
+                  palette: 'amber'
+                })
+              ]), role);
+
+              const variableBlocks = items.variable.map(item => makeFeedbackBlock({
+                label: item.name,
+                studentAnswer: data.variableReasons[item.id],
+                advice: getVariableAdvice(item.id, data.variableReasons[item.id]),
+                palette: 'yellow'
+              }));
+              addCategory(role, `3. 變動獎金（${items.variable.length} 項）`, variableBlocks, '本職位未配置變動獎金。', '#a16207');
+
+              const benefitBlocks = items.benefits.map(item => makeFeedbackBlock({
+                label: item.name,
+                studentAnswer: data.benefitReasons[item.id],
+                advice: getBenefitAdvice(item.id, data.benefitReasons[item.id]),
+                palette: 'green'
+              }));
+              addCategory(role, `4. 福利留才（${items.benefits.length} 項）`, benefitBlocks, '本職位未配置福利項目。', '#15803d');
+            });
+
+            // 理論複習不再固定另開頁；若本頁仍有足夠空間會直接接續，否則再完整換頁。
+            const theoryTitle = document.createElement('div');
+            setStyles(theoryTitle, {
+              borderTop: '6px solid #94a3b8',
+              borderRadius: '12px',
+              background: '#f8fafc',
+              padding: '16px 18px',
+              textAlign: 'center',
+              fontSize: '20px',
+              fontWeight: '800',
+              color: '#1f2937'
+            });
+            theoryTitle.textContent = '📚 本堂課核心理論複習';
+
+            const theoryCards = document.createElement('div');
+            setStyles(theoryCards, {
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+              gap: '10px'
+            });
+            [
+              ['1. 價值差異', '基礎勞務與核心技術創造的商業價值不同，薪酬天花板必不同。', '#eef2ff', '#312e81'],
+              ['2. 動靜配比', '基層求本薪穩定；管理技術求獎金激勵，各取所需。', '#fff7ed', '#9a3412'],
+              ['3. 找人與留人', '薪資決定招募門票；「包吃包住」打中痛點的福利才是留住外籍生的鎖鏈。', '#f0fdf4', '#166534']
+            ].forEach(([title, content, fill, color]) => {
+              const card = document.createElement('div');
+              setStyles(card, {
+                background: fill,
+                borderRadius: '12px',
+                padding: '14px',
+                minHeight: '104px',
+                boxSizing: 'border-box'
+              });
+              card.innerHTML = `
+                <div style="font-size:15px;font-weight:800;color:${color};margin-bottom:7px;">${title}</div>
+                <div style="font-size:13px;color:#4b5563;line-height:1.65;">${content}</div>
+              `;
+              theoryCards.appendChild(card);
+            });
+            const theoryGroup = makeGroup([theoryTitle, theoryCards]);
+            if (!appendIfFits(theoryGroup)) {
+              newPage();
+              appendIfFits(theoryGroup);
             }
 
-            if (typeof window.html2pdf !== 'function') {
-              setErrorMsg('PDF 元件載入失敗，請確認網路連線後再試一次。');
+            // 移除防呆過程中可能產生的空頁，再補上固定頁碼。
+            const populatedPages = pages.filter(({ body }) => body.children.length > 0);
+            populatedPages.forEach(({ page }, index) => {
+              const footer = document.createElement('div');
+              setStyles(footer, {
+                position: 'absolute',
+                right: `${PAGE_PADDING.right}px`,
+                bottom: '20px',
+                fontSize: '11px',
+                color: '#64748b',
+                letterSpacing: '.04em'
+              });
+              footer.textContent = `AI 總監評量報告書　｜　第 ${index + 1} / ${populatedPages.length} 頁`;
+              page.appendChild(footer);
+            });
+
+            // 每次只顯示一頁給 html2canvas 擷取；不再讓父層位移影響截圖原點。
+            populatedPages.forEach(({ page }) => {
+              setStyles(page, {
+                position: 'absolute',
+                top: '0',
+                left: '0',
+                display: 'none'
+              });
+            });
+
+            return { stage, pages: populatedPages, PAGE_WIDTH, PAGE_HEIGHT };
+          };
+
+          // 將目前作答資料轉為真正的 A4 分頁 PDF。
+          const handleDownloadReportPdf = async () => {
+            if (typeof window.html2canvas !== 'function' || !window.jspdf?.jsPDF) {
+              setErrorMsg('PDF 元件載入失敗，請確認網路連線後重新整理頁面再試一次。');
               return;
             }
 
             setIsGeneratingPdf(true);
-            try {
-              // 讓截圖元件以完整且穩定的版面讀取報告內容。
-              window.scrollTo({ top: 0, behavior: 'auto' });
-              await new Promise(resolve => setTimeout(resolve, 250));
+            let exportStage = null;
 
-              const safeTeamName = (studentName.trim() || '未命名團隊').replace(/[\\/:*?"<>|]/g, '_');
+            try {
+              window.scrollTo({ top: 0, behavior: 'auto' });
+              // 等待「正在產生」遮罩完成渲染；PDF 頁面會在遮罩下建立，不會干擾學生畫面。
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+              const { stage, pages, PAGE_WIDTH, PAGE_HEIGHT } = buildPagedPdfExport();
+              exportStage = stage;
+              await new Promise(resolve => setTimeout(resolve, 120));
+
+              const safeTeamName = (studentName.trim() || '未命名團隊').replace(/[\/:*?"<>|]/g, '_');
               const dateLabel = new Date().toISOString().slice(0, 10);
               const filename = `AI總監評量報告書_${safeTeamName}_${dateLabel}.pdf`;
-              // 手機以較低 scale 產生 PDF，可大幅降低記憶體用量與無回應的機率。
-              const canvasScale = window.innerWidth <= 768 ? 1.2 : 1.5;
-              const options = {
-                margin: [8, 8, 8, 8],
-                filename,
-                image: { type: 'jpeg', quality: 0.9 },
-                html2canvas: {
+              const canvasScale = window.innerWidth <= 768 ? 1.15 : 1.45;
+              const { jsPDF } = window.jspdf;
+              const pdf = new jsPDF({
+                unit: 'mm',
+                format: 'a4',
+                orientation: 'portrait',
+                compress: true
+              });
+
+              for (let index = 0; index < pages.length; index += 1) {
+                const { page } = pages[index];
+                page.style.display = 'block';
+                await new Promise(resolve => requestAnimationFrame(resolve));
+
+                const canvas = await window.html2canvas(page, {
                   scale: canvasScale,
                   useCORS: true,
-                  backgroundColor: '#f3f4f6',
-                  logging: false
-                },
-                jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-                pagebreak: { mode: ['css', 'legacy'], avoid: ['.pdf-avoid-break'] }
-              };
+                  backgroundColor: '#ffffff',
+                  logging: false,
+                  width: PAGE_WIDTH,
+                  height: PAGE_HEIGHT,
+                  windowWidth: PAGE_WIDTH,
+                  windowHeight: PAGE_HEIGHT,
+                  scrollX: 0,
+                  scrollY: 0
+                });
 
-              const pdfBlob = await window.html2pdf()
-                .set(options)
-                .from(reportElement)
-                .toPdf()
-                .outputPdf('blob');
+                const imageData = canvas.toDataURL('image/jpeg', 0.92);
+                if (index > 0) pdf.addPage('a4', 'portrait');
+                pdf.addImage(imageData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
 
+                // 逐頁釋放畫布與頁面顯示狀態，降低手機長篇報告的記憶體峰值。
+                canvas.width = 1;
+                canvas.height = 1;
+                page.style.display = 'none';
+                await new Promise(resolve => setTimeout(resolve, 0));
+              }
+
+              const pdfBlob = pdf.output('blob');
               if (!(pdfBlob instanceof Blob) || pdfBlob.size < 1024) {
                 throw new Error('PDF 內容過小或未成功產生。');
               }
@@ -463,6 +862,7 @@
               console.error('PDF 產生失敗：', err);
               setErrorMsg('PDF 產生失敗。請確認網路連線，或改用電腦瀏覽器後再試一次。');
             } finally {
+              if (exportStage) exportStage.remove();
               setIsGeneratingPdf(false);
             }
           };
@@ -487,6 +887,15 @@
           return (
             <div className="max-w-6xl mx-auto p-4 md:p-8 relative">
               {errorMsg && <div className="fixed top-6 left-1/2 transform -translate-x-1/2 z-[100] bg-red-600 text-white px-6 py-3 rounded-full shadow-2xl font-bold animate-bounce text-sm">⚠️ {errorMsg}</div>}
+              {isGeneratingPdf && (
+                <div className="fixed inset-0 z-[150] bg-slate-950/85 flex items-center justify-center p-6 text-center" role="status" aria-live="polite">
+                  <div className="max-w-sm bg-white rounded-2xl shadow-2xl p-7">
+                    <div className="text-4xl animate-pulse mb-4">📄</div>
+                    <h2 className="text-xl font-extrabold text-indigo-950">正在整理 PDF 報告書</h2>
+                    <p className="text-sm leading-relaxed text-gray-600 mt-3">系統正逐頁排版，讓每個職位與講評區塊保持完整。請勿關閉或切換此頁面。</p>
+                  </div>
+                </div>
+              )}
               {step > 0 && step < 4 && <Header />}
 
               {step === 0 && (
