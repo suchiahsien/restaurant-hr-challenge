@@ -177,7 +177,9 @@
           const [confirmPrompt, setConfirmPrompt] = useState(false);
           const [isSubmitting, setIsSubmitting] = useState(false);
           const [showEndChallengeDialog, setShowEndChallengeDialog] = useState(false);
+          const [showPdfReadyDialog, setShowPdfReadyDialog] = useState(false);
           const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+          const [generatedPdf, setGeneratedPdf] = useState({ url: '', filename: '', file: null });
           const [errorMsg, setErrorMsg] = useState('');
 
           const [selectedItems, setSelectedItems] = useState({});
@@ -315,8 +317,73 @@
             }
           };
 
+          // 釋放先前建立的 PDF 暫存網址，避免學生連續產生多份報告時佔用手機記憶體。
+          const clearGeneratedPdf = () => {
+            if (generatedPdf.url) URL.revokeObjectURL(generatedPdf.url);
+            setGeneratedPdf({ url: '', filename: '', file: null });
+          };
+
+          // 以「明確再點一次」的下載方式處理手機瀏覽器限制。
+          // Android / iPhone 常會攔截長時間非同步流程結束後自動觸發的下載；
+          // 學生在 PDF 完成畫面手動按下此按鈕，下載成功率較高。
+          const downloadGeneratedPdf = () => {
+            if (!generatedPdf.url) {
+              setErrorMsg('PDF 尚未完成，請先產生報告書。');
+              return;
+            }
+
+            const link = document.createElement('a');
+            link.href = generatedPdf.url;
+            link.download = generatedPdf.filename;
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+          };
+
+          const previewGeneratedPdf = () => {
+            if (!generatedPdf.url) {
+              setErrorMsg('PDF 尚未完成，請先產生報告書。');
+              return;
+            }
+            const previewWindow = window.open(generatedPdf.url, '_blank', 'noopener,noreferrer');
+            if (!previewWindow) {
+              setErrorMsg('瀏覽器阻擋了預覽視窗，請改按「下載 PDF」或允許彈出式視窗。');
+            }
+          };
+
+          const shareGeneratedPdf = async () => {
+            if (!generatedPdf.file || !navigator.share) {
+              setErrorMsg('此瀏覽器未提供分享功能，請改按「下載 PDF」。');
+              return;
+            }
+
+            const shareData = {
+              title: 'AI 總監評量報告書',
+              text: '我的餐飲 HR 大挑戰評量報告書',
+              files: [generatedPdf.file]
+            };
+
+            if (navigator.canShare && !navigator.canShare(shareData)) {
+              setErrorMsg('此瀏覽器無法直接分享 PDF，請改按「下載 PDF」。');
+              return;
+            }
+
+            try {
+              await navigator.share(shareData);
+            } catch (err) {
+              // 學生自行關閉分享面板不應顯示為錯誤。
+              if (err?.name !== 'AbortError') {
+                console.error('PDF 分享失敗：', err);
+                setErrorMsg('分享 PDF 失敗，請改按「下載 PDF」。');
+              }
+            }
+          };
+
           // 結束挑戰後回到初始畫面：完整清除本局的場景、預算與填答資料。
           const resetChallenge = () => {
+            clearGeneratedPdf();
+            setShowPdfReadyDialog(false);
             setShowEndChallengeDialog(false);
             setConfirmPrompt(false);
             setIsSubmitting(false);
@@ -331,7 +398,8 @@
             window.scrollTo({ top: 0, behavior: 'smooth' });
           };
 
-          // 將目前畫面上的完整「AI 總監評量報告書」排版成多頁 A4 PDF 並下載。
+          // 將目前畫面上的完整「AI 總監評量報告書」先生成 Blob，再由學生明確按下下載。
+          // 這比 html2pdf().save() 的一次性自動下載更適合手機瀏覽器。
           const handleDownloadReportPdf = async () => {
             const reportElement = document.getElementById('ai-director-report');
             if (!reportElement) {
@@ -348,28 +416,52 @@
             try {
               // 讓截圖元件以完整且穩定的版面讀取報告內容。
               window.scrollTo({ top: 0, behavior: 'auto' });
-              await new Promise(resolve => setTimeout(resolve, 180));
+              await new Promise(resolve => setTimeout(resolve, 250));
 
               const safeTeamName = (studentName.trim() || '未命名團隊').replace(/[\\/:*?"<>|]/g, '_');
               const dateLabel = new Date().toISOString().slice(0, 10);
+              const filename = `AI總監評量報告書_${safeTeamName}_${dateLabel}.pdf`;
+              // 手機以較低 scale 產生 PDF，可大幅降低記憶體用量與無回應的機率。
+              const canvasScale = window.innerWidth <= 768 ? 1.2 : 1.5;
               const options = {
                 margin: [8, 8, 8, 8],
-                filename: `AI總監評量報告書_${safeTeamName}_${dateLabel}.pdf`,
-                image: { type: 'jpeg', quality: 0.98 },
+                filename,
+                image: { type: 'jpeg', quality: 0.9 },
                 html2canvas: {
-                  scale: 2,
+                  scale: canvasScale,
                   useCORS: true,
-                  backgroundColor: '#f3f4f6'
+                  backgroundColor: '#f3f4f6',
+                  logging: false
                 },
                 jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
                 pagebreak: { mode: ['css', 'legacy'], avoid: ['.pdf-avoid-break'] }
               };
 
-              await window.html2pdf().set(options).from(reportElement).save();
+              const pdfBlob = await window.html2pdf()
+                .set(options)
+                .from(reportElement)
+                .toPdf()
+                .outputPdf('blob');
+
+              if (!(pdfBlob instanceof Blob) || pdfBlob.size < 1024) {
+                throw new Error('PDF 內容過小或未成功產生。');
+              }
+
+              if (generatedPdf.url) URL.revokeObjectURL(generatedPdf.url);
+              const pdfUrl = URL.createObjectURL(pdfBlob);
+              let pdfFile = pdfBlob;
+              try {
+                pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
+              } catch (fileError) {
+                console.warn('此瀏覽器不支援 File 物件，將保留一般下載功能。', fileError);
+              }
+
+              setGeneratedPdf({ url: pdfUrl, filename, file: pdfFile });
               setShowEndChallengeDialog(false);
+              setShowPdfReadyDialog(true);
             } catch (err) {
               console.error('PDF 產生失敗：', err);
-              setErrorMsg('PDF 產生失敗，請確認網路連線後再試一次。');
+              setErrorMsg('PDF 產生失敗。請確認網路連線，或改用電腦瀏覽器後再試一次。');
             } finally {
               setIsGeneratingPdf(false);
             }
@@ -630,8 +722,11 @@
                             disabled={isGeneratingPdf}
                             className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white font-bold px-5 py-4 rounded-xl shadow transition-all"
                           >
-                            {isGeneratingPdf ? '📄 正在排版並下載 PDF…' : '📄 結束挑戰，下載報告書 (PDF)'}
+                            {isGeneratingPdf ? '📄 正在產生 PDF，請稍候…' : '📄 結束挑戰，下載報告書 (PDF)'}
                           </button>
+                          <p className="text-xs leading-relaxed text-gray-500 bg-indigo-50 border border-indigo-100 rounded-lg p-3">
+                            手機版會先完成 PDF 排版，再顯示清楚的「下載 PDF」按鈕；請勿在產生過程中關閉頁面。
+                          </p>
                           <button
                             onClick={resetChallenge}
                             disabled={isGeneratingPdf}
@@ -645,6 +740,52 @@
                             className="w-full text-gray-500 hover:text-gray-800 font-bold py-2 text-sm transition-all"
                           >
                             繼續查看講評
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {showPdfReadyDialog && (
+                    <div className="fixed inset-0 z-[120] bg-slate-950/70 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="pdf-ready-title">
+                      <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl overflow-hidden">
+                        <div className="bg-emerald-700 text-white p-6 text-center">
+                          <h3 id="pdf-ready-title" className="text-xl font-extrabold">✅ PDF 已產生完成</h3>
+                          <p className="text-sm text-emerald-100 mt-2 break-all">{generatedPdf.filename}</p>
+                        </div>
+                        <div className="p-6 space-y-3">
+                          <p className="text-sm text-gray-700 leading-relaxed">
+                            為避免手機瀏覽器攔截自動下載，請再按一次下方按鈕，把 PDF 存到您的裝置。
+                          </p>
+                          <button
+                            onClick={downloadGeneratedPdf}
+                            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold px-5 py-4 rounded-xl shadow transition-all"
+                          >
+                            ⬇️ 下載 PDF 到手機／電腦
+                          </button>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <button
+                              onClick={previewGeneratedPdf}
+                              className="bg-white border-2 border-indigo-600 hover:bg-indigo-50 text-indigo-700 font-bold px-4 py-3 rounded-xl transition-all"
+                            >
+                              👁️ 開啟／預覽 PDF
+                            </button>
+                            <button
+                              onClick={shareGeneratedPdf}
+                              className="bg-white border-2 border-emerald-600 hover:bg-emerald-50 text-emerald-700 font-bold px-4 py-3 rounded-xl transition-all"
+                            >
+                              📤 分享／儲存到檔案
+                            </button>
+                          </div>
+                          <div className="text-xs leading-relaxed text-gray-500 bg-gray-50 rounded-lg p-3 space-y-1">
+                            <p><strong>Android Chrome：</strong>按「下載 PDF」後，可從右上角的下載箭頭開啟檔案。</p>
+                            <p><strong>iPhone / iPad：</strong>可先按「開啟／預覽 PDF」，再使用分享圖示選擇「儲存到檔案」。</p>
+                          </div>
+                          <button
+                            onClick={() => setShowPdfReadyDialog(false)}
+                            className="w-full text-gray-500 hover:text-gray-800 font-bold py-2 text-sm transition-all"
+                          >
+                            返回講評頁
                           </button>
                         </div>
                       </div>
